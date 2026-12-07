@@ -28,9 +28,10 @@ A tiny, native menu bar app that adds touch gestures to Apple's Magic Mouse — 
 - 👆 **Tap to click** — tap the left or right half of the mouse for left / right click
 - 🖐️ **Tap-and-drag** — tap, touch again, and move the mouse to drag; lift to drop
 - 🎛️ **Two styles** — *Mouse style* (default) or *Trackpad style* (1 / 2 / 3-finger taps)
+- 🏎️ **Custom pointer speed** — boost Magic Mouse sensitivity beyond the system slider, or slow it down; enter an exact 0.1–10× multiplier
 - 🔋 **Battery in the menu** — see your mouse's charge at a glance
 - 🪶 **Featherweight** — Swift + AppKit, ~0 % CPU when idle; the only network use is the update check (Sparkle)
-- 🔒 **Non-invasive** — physical clicks, pointer movement, scrolling and swipes are never intercepted; LazyClick only *adds* events
+- 🔒 **Native behavior by default** — 1× leaves pointer movement unchanged; custom speed adjusts only Magic Mouse movement, keeping physical clicks and scrolling intact
 
 <img src="docs/images/showcase/06-non-invasive.jpg" alt="Adds clicks, takes nothing away: press, scroll, swipe and pointer work as always" width="100%">
 
@@ -127,6 +128,8 @@ Gestures start automatically once access is granted. Reading touches needs no pe
 
 Click the menu bar icon for **Magic Mouse status + battery**, **Enabled**, the **gesture style**, **Click Sound**, **Check for Updates**, **Send Feedback**, **Support LazyClick**, **Settings** and **Quit**. *Launch at Login* is in Settings → General. Turning *Enabled* off instantly releases any synthetic button and stops all injection. When an update is available the icon turns blue and the menu shows it at the top.
 
+**Pointer speed:** Settings → General → Pointer Speed. Use the slider, or type an exact multiplier such as **1.75** and press Return (0.1–10×, up to two decimal places). **Reset to 1×** restores your normal speed. This is software sensitivity relative to your current macOS tracking speed, not a change to the sensor's hardware DPI. It applies to Magic Mouse movement and dragging; trackpads and other mice are excluded. The value is saved automatically and stops applying when LazyClick is disabled or quits. Start around 1.5× if the system maximum still feels slow.
+
 <div align="center">
 <img src="docs/images/showcase/05-details.jpg" alt="Menu bar menu with status and battery, click sound, swap sides, and launch at login" width="480">
 </div>
@@ -153,13 +156,14 @@ MultitouchSupport (private) ──raw frames──▶ RawFrameParser ──▶ G
 - `Sources/LazyClickCore` — gesture engine, frame parser, controller, CGEvent poster. No private API, fully unit tested (`swift test`).
 - `Sources/LazyClick` — the menu bar app. `MultitouchAdapter.swift` is the **only** file that touches the private framework.
 - A gesture *session* starts when the first finger lands and ends when the last lifts; taps are decided only at the end, so staggered fingers can't produce stray clicks.
-- There is **no event tap**: nothing is ever swallowed or delayed. Everything that can interrupt a drag (disable, device loss, sleep, quit, signals) releases the button.
+- A drag event tap converts movement into dragging only while a synthetic button is held. Optional custom pointer speed uses a separate event tap before that conversion; it identifies the originating Magic Mouse through runtime-loaded HID identity functions and passes unidentified events through unchanged. At 1× the speed tap is removed. Everything that can interrupt a drag (disable, device loss, sleep, quit, signals) releases the button.
 
 Full design notes live in [`docs/SPEC.md`](docs/SPEC.md).
 
 ## ⚠️ Limitations
 
 - Built on Apple's private, undocumented `MultitouchSupport.framework`, loaded at runtime. Any missing symbol → the app stays inert. Apple may change it in any macOS release, and it is not App Store compatible.
+- Per-device custom speed also uses optional, undocumented `CGEventCopyIOHIDEvent` / `IOHIDEventGetSenderID` functions and the Magic Mouse driver identity. If those functions are unavailable, Settings reports that custom speed is unavailable. Events without a recognized Magic Mouse sender are left unchanged.
 - macOS's own one-finger double-tap **Smart Zoom** may fire alongside a synthetic double-click — disable it in System Settings → Mouse if that bothers you.
 - If the process is `SIGKILL`ed mid-drag, a physical click clears the stuck button.
 - Two Magic Mice at once have their touches merged.

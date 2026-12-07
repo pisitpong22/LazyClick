@@ -24,6 +24,7 @@ enum Preferences {
         static let settingsPane = "settingsPane"
         static let clickCount = "clickCount"
         static let supportSeen = "supportSeen"
+        static let pointerSpeed = "pointerSpeed"
     }
 
     static func registerDefaults() {
@@ -42,10 +43,15 @@ enum Preferences {
             Key.clickSound: "Magic Mouse",
             Key.clickVolume: 0.2,
             Key.lastClickSound: "Magic Mouse",
+            Key.pointerSpeed: 1.0,
         ])
     }
 
     static func bool(_ key: String) -> Bool { d.bool(forKey: key) }
+    static var pointerSpeed: Double {
+        get { PointerSpeed.normalized(double(Key.pointerSpeed)) }
+        set { set(PointerSpeed.normalized(newValue), for: Key.pointerSpeed) }
+    }
     static var style: GestureStyle {
         get { GestureStyle(rawValue: d.integer(forKey: Key.style)) ?? .trackpad }
         set { d.set(newValue.rawValue, forKey: Key.style) }

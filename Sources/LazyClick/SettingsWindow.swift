@@ -2,7 +2,7 @@ import AppKit
 import LazyClickCore
 
 /// Settings window with General and Gestures panes. Built when opened, released when closed.
-final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDelegate {
+final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDelegate, NSTextFieldDelegate {
     private static let generalPane = NSToolbarItem.Identifier("General")
     private static let gesturesPane = NSToolbarItem.Identifier("Gestures")
     /// Not a stored preference: the switch reads and writes SMAppService through `onLaunchAtLogin`.
@@ -34,13 +34,20 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     private var styleRadios: [NSButton] = []
     private let permissionBanner = NSStackView()
     private let soundPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let pointerSpeedIssue: () -> String?
+    private let speedSlider = NSSlider()
+    private let speedField = NSTextField(string: "1")
+    private let speedReset = NSButton(title: "Reset to 1×", target: nil, action: nil)
+    private let speedStatus = NSTextField(wrappingLabelWithString: "")
 
     init(onChange: @escaping () -> Void, onClose: @escaping () -> Void,
-         onEnabledChange: @escaping () -> Void = {}, onLaunchAtLogin: @escaping () -> Void = {}) {
+         onEnabledChange: @escaping () -> Void = {}, onLaunchAtLogin: @escaping () -> Void = {},
+         pointerSpeedIssue: @escaping () -> String? = { nil }) {
         self.onChange = onChange
         self.onClose = onClose
         self.onEnabledChange = onEnabledChange
         self.onLaunchAtLogin = onLaunchAtLogin
+        self.pointerSpeedIssue = pointerSpeedIssue
         super.init()
     }
 
@@ -68,6 +75,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         }
         for r in styleRadios { r.state = (r.tag == Preferences.style.rawValue) ? .on : .off }
         soundPopup.selectItem(withTitle: Preferences.clickSound)
+        reloadPointerSpeed()
         applyStyleVisibility(animated: animated)
     }
 
@@ -182,9 +190,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
         generalStack.addArrangedSubview(makeHeader())
         generalStack.addArrangedSubview(makePermissionBanner(width: lw))
         generalStack.addArrangedSubview(section("BEHAVIOR", rows: [
-            toggleRow("Enabled", "Turn all gestures on or off", Preferences.Key.enabled),
+            toggleRow("Enabled", "Turn gestures and custom pointer speed on or off", Preferences.Key.enabled),
             toggleRow("Launch at login", "Start LazyClick when you log in", Self.launchAtLoginKey),
         ], width: lw))
+        generalStack.addArrangedSubview(section("POINTER SPEED", rows: [makePointerSpeedControls()], width: lw))
 
         // ---- Live preview
         captionTitle.font = .systemFont(ofSize: 13, weight: .semibold)
@@ -466,6 +475,90 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSToolbarDeleg
     }
 
     // MARK: - Actions
+
+    private func makePointerSpeedControls() -> NSView {
+        // A logarithmic slider gives equal space to slowing down and speeding up; 1× sits in the middle.
+        speedSlider.minValue = log2(PointerSpeed.range.lowerBound)
+        speedSlider.maxValue = log2(PointerSpeed.range.upperBound)
+        speedSlider.target = self
+        speedSlider.action = #selector(speedSliderChanged(_:))
+        speedSlider.isContinuous = false // apply on release, so the control doesn't move away while dragging it
+        speedSlider.widthAnchor.constraint(equalToConstant: 210).isActive = true
+        speedSlider.setAccessibilityLabel("Pointer speed")
+        speedSlider.setAccessibilityHelp("Adjust Magic Mouse sensitivity. Use the number field for an exact multiplier.")
+
+        speedField.alignment = .right
+        speedField.widthAnchor.constraint(equalToConstant: 60).isActive = true
+        speedField.delegate = self
+        speedField.target = self
+        speedField.action = #selector(speedFieldChanged(_:))
+        speedField.setAccessibilityLabel("Pointer speed multiplier")
+        speedField.setAccessibilityHelp("Enter a number from 0.1 to 10. Press Return to apply.")
+        let exact = NSStackView(views: [speedField, NSTextField(labelWithString: "×")])
+        exact.orientation = .horizontal
+        exact.spacing = 4
+        let adjustment = NSStackView(views: [speedSlider, exact])
+        adjustment.orientation = .horizontal
+        adjustment.alignment = .centerY
+        adjustment.spacing = 12
+
+        speedReset.target = self
+        speedReset.action = #selector(resetPointerSpeed)
+        speedReset.bezelStyle = .rounded
+        let note = NSTextField(wrappingLabelWithString: "Magic Mouse only. 1× keeps your current macOS speed.\nEnter 0.1–10×. This adjusts sensitivity, not hardware DPI.")
+        note.font = .systemFont(ofSize: 11)
+        note.textColor = .secondaryLabelColor
+        note.widthAnchor.constraint(equalToConstant: Self.leftWidth - 32).isActive = true
+        speedStatus.font = .systemFont(ofSize: 11)
+        speedStatus.textColor = .systemOrange
+        speedStatus.widthAnchor.constraint(equalToConstant: Self.leftWidth - 32).isActive = true
+        let controls = NSStackView(views: [controlRow("Sensitivity", speedReset), adjustment, note, speedStatus])
+        speedReset.setAccessibilityLabel("Reset pointer speed to 1×")
+        controls.orientation = .vertical
+        controls.alignment = .leading
+        controls.spacing = 8
+        return controls
+    }
+
+    private func reloadPointerSpeed() {
+        let value = Preferences.pointerSpeed
+        speedSlider.doubleValue = log2(value)
+        speedSlider.setAccessibilityValue(String(format: "%.2f×", value))
+        speedField.stringValue = value.formatted(.number.precision(.fractionLength(0...2)))
+        speedReset.isEnabled = value != 1
+        speedStatus.stringValue = pointerSpeedIssue() ?? ""
+        speedStatus.isHidden = speedStatus.stringValue.isEmpty
+    }
+
+    private func savePointerSpeed(_ value: Double) {
+        if Preferences.pointerSpeed != value {
+            Preferences.pointerSpeed = value
+            onChange()
+        }
+        reloadPointerSpeed()
+        resizeToFit(animated: false)
+    }
+
+    @objc private func speedSliderChanged(_ sender: NSSlider) {
+        savePointerSpeed((pow(2, sender.doubleValue) * 100).rounded() / 100)
+    }
+
+    @objc private func speedFieldChanged(_ sender: NSTextField) {
+        let input = sender.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: ".")
+        guard let value = Double(input), value.isFinite, PointerSpeed.range.contains(value) else {
+            speedStatus.stringValue = "Enter a number from 0.1 to 10, such as 1.75."
+            speedStatus.isHidden = false
+            resizeToFit(animated: false)
+            return
+        }
+        savePointerSpeed((value * 100).rounded() / 100)
+    }
+
+    func controlTextDidEndEditing(_ notification: Notification) {
+        if let field = notification.object as? NSTextField, field === speedField { speedFieldChanged(field) }
+    }
+
+    @objc private func resetPointerSpeed() { savePointerSpeed(1) }
 
     @objc private func soundChanged(_ sender: NSPopUpButton) {
         Preferences.clickSound = sender.titleOfSelectedItem ?? "None"

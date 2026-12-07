@@ -86,7 +86,8 @@ public final class CGEventPoster: EventPosting {
     /// Each move is swallowed and replaced by our own drag: a retyped real move keeps the mouse's button-up state,
     /// and window drags (Chrome, Electron title bars) end on it.
     private func makeDragTap() -> CFMachPort? {
-        guard let tap = CGEvent.tapCreate(tap: .cghidEventTap, place: .headInsertEventTap, options: .defaultTap,
+        // Pointer-speed adjustment runs at the head; convert the adjusted move into a drag afterwards.
+        guard let tap = CGEvent.tapCreate(tap: .cghidEventTap, place: .tailAppendEventTap, options: .defaultTap,
                                           eventsOfInterest: CGEventMask(1 << CGEventType.mouseMoved.rawValue),
                                           callback: { _, type, event, info in
             guard type == .mouseMoved, let info else { return Unmanaged.passUnretained(event) }
