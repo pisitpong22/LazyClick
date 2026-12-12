@@ -88,9 +88,21 @@ final class PointerSpeedController {
         let entry = IOServiceGetMatchingService(kIOMainPortDefault, IORegistryEntryIDMatching(id))
         guard entry != 0 else { return false }
         defer { IOObjectRelease(entry) }
-        // The event's service class is specific to Magic Mouse; keyboard/trackpad services are excluded.
-        let magic = IOObjectConformsTo(entry, "AppleMultitouchMouseHIDEventDriver") != 0
+        let magic = Self.belongsToMagicMouse(entry)
         devices[id] = magic
         return magic
+    }
+
+    private static func belongsToMagicMouse(_ entry: io_registry_entry_t) -> Bool {
+        let driverClass = "AppleMultitouchMouseHIDEventDriver"
+        if IOObjectConformsTo(entry, driverClass) != 0 { return true }
+
+        // macOS can report the AppleMultitouchDevice child as the sender. Trackpads use
+        // the same child class, so verify which driver owns it in the IOService plane.
+        guard IOObjectConformsTo(entry, "AppleMultitouchDevice") != 0 else { return false }
+        var parent: io_registry_entry_t = 0
+        guard IORegistryEntryGetParentEntry(entry, kIOServicePlane, &parent) == KERN_SUCCESS else { return false }
+        defer { IOObjectRelease(parent) }
+        return IOObjectConformsTo(parent, driverClass) != 0
     }
 }

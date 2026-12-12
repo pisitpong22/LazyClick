@@ -21,8 +21,11 @@ public struct PointerMotionScaler {
     public mutating func apply(to event: CGEvent) {
         let types: [CGEventType] = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
         let gain = PointerSpeed.normalized(multiplier)
-        guard gain != 1, types.contains(event.type), !CGEventPoster.isSynthetic(event),
-              event.getIntegerValueField(.mouseEventSubtype) == 0 else { return }
+        guard gain != 1, types.contains(event.type), !CGEventPoster.isSynthetic(event) else { return }
+        let subtype = event.getIntegerValueField(.mouseEventSubtype)
+        // A verified Magic Mouse can send subtype 3. Only the documented tablet forms are excluded.
+        guard subtype != CGEventMouseSubtype.tabletPoint.rawValue,
+              subtype != CGEventMouseSubtype.tabletProximity.rawValue else { return }
         let dx = event.getDoubleValueField(.mouseEventDeltaX)
         let dy = event.getDoubleValueField(.mouseEventDeltaY)
         guard dx.isFinite, dy.isFinite, event.location.x.isFinite, event.location.y.isFinite else { return }

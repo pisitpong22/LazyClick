@@ -59,6 +59,17 @@ final class PointerMotionScalerTests: XCTestCase {
         }
     }
 
+    func testScalesMultitouchMouseSubtypeObservedOnMacOS27() {
+        var scaler = PointerMotionScaler()
+        scaler.multiplier = 10
+        let input = event(dx: 4, dy: -2)
+        input.setIntegerValueField(.mouseEventSubtype, value: 3)
+        scaler.apply(to: input)
+        XCTAssertEqual(input.location, CGPoint(x: 136, y: 82))
+        XCTAssertEqual(input.getDoubleValueField(.mouseEventDeltaX), 40)
+        XCTAssertEqual(input.getIntegerValueField(.mouseEventSubtype), 3)
+    }
+
     func testChangingGainClearsFractionalRemainder() {
         var scaler = PointerMotionScaler()
         scaler.multiplier = 1.5
