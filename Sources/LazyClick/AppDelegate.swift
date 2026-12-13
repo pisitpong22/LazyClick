@@ -4,8 +4,6 @@ import Sparkle
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUStandardUserDriverDelegate {
     private let adapter = MultitouchAdapter()
-    private let pointerSpeed = PointerSpeedController()
-    private var sleeping = false
     private let controller: GestureController
     private var statusItem: NSStatusItem!
     private var settings: SettingsWindowController?
@@ -52,7 +50,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUSta
         controller.onABIFault = { [weak self] in
             DispatchQueue.main.async {
                 self?.abiFault = true
-                self?.updatePointerSpeed()
                 self?.refreshStatusIcon()
             }
         }
@@ -66,17 +63,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUSta
         MultitouchAdapter.frameHandler = { [controller] base, count, ts in
             controller.handleRawFrame(base, count: count, timestamp: ts)
         }
-        adapter.onDevicesStopping = { [weak self, controller] in
-            controller.deviceDisconnected()
-            self?.pointerSpeed.stop()
-        }
+        adapter.onDevicesStopping = { [controller] in controller.deviceDisconnected() }
         adapter.onDeviceCountChanged = { [weak self] n in
             guard let self else { return }
             if n == 0 { self.controller.deviceDisconnected() }
             self.deviceCount = n
-            self.pointerSpeed.devicesChanged()
-            self.updatePointerSpeed()
-            self.settings?.reload()
             self.refreshBattery()
             self.refreshStatusIcon()
         }
@@ -111,7 +102,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUSta
 
     /// Release any held synthetic button, unregister touch callbacks, stop observing hot-plug.
     private func teardown() {
-        pointerSpeed.stop()
         controller.shutdown()
         adapter.stopMonitoring()
         MultitouchAdapter.frameHandler = nil
@@ -128,15 +118,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUSta
             adapter.stopMonitoring()
             deviceCount = 0
         }
-        updatePointerSpeed()
         settings?.reload() // updates the permission banner
         onboarding?.reload()
         refreshStatusIcon()
-    }
-
-    private func updatePointerSpeed() {
-        pointerSpeed.update(enabled: controller.isEnabled && Permission.isTrusted && deviceCount > 0 && !sleeping,
-                            multiplier: Preferences.pointerSpeed)
     }
 
     // MARK: - Menus
@@ -319,15 +303,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUSta
         if settings == nil {
             settings = SettingsWindowController(onChange: { [weak self] in
                 self?.controller.updateConfig(Preferences.gestureConfig())
-                self?.updatePointerSpeed()
             }, onClose: { [weak self] in
                 self?.settings = nil // free the window when closed
             }, onEnabledChange: { [weak self] in
                 self?.enabledChanged()
             }, onLaunchAtLogin: { [weak self] in
                 self?.toggleLaunchAtLogin()
-            }, pointerSpeedIssue: { [weak self] in
-                self?.pointerSpeed.issue
             })
         }
         settings?.present()
@@ -351,18 +332,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, SPUSta
     private func installSystemObservers() {
         let ws = NSWorkspace.shared.notificationCenter
         ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.sleeping = true
-            self?.pointerSpeed.stop()
             self?.controller.systemWillSleep()
             self?.adapter.pauseDevices()
         }
         ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.sleeping = false
             self?.adapter.scheduleRefresh(after: 1.0)
-        }
-        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
-                                               object: nil, queue: .main) { [weak self] _ in
-            self?.pointerSpeed.updateDisplays()
         }
         // Fires when any app's Accessibility trust changes; avoids polling AXIsProcessTrusted.
         permissionObserver = DistributedNotificationCenter.default().addObserver(
